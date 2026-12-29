@@ -2,10 +2,47 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <script>
+    // Mantiene la actividad en memoria si el navegador bloquea el almacenamiento.
+    const datosLocales = (() => {
+        const temporal = new Map();
+        let avisado = false;
+        function avisar() {
+            if (avisado) return;
+            avisado = true;
+            const mostrar = () => {
+                const aviso = document.createElement('div');
+                aviso.setAttribute('role','status');
+                aviso.textContent = 'El navegador ha bloqueado el guardado. Los cambios solo se conservarán en esta página.';
+                aviso.style.cssText = 'position:fixed;inset:auto 1rem 1rem;z-index:99999;background:#172033;color:white;font:1rem/1.45 system-ui;padding:.8rem;border-radius:.5rem;pointer-events:none';
+                document.body.append(aviso);
+                setTimeout(() => aviso.remove(), 7500);
+            };
+            if (document.body) mostrar();
+            else document.addEventListener('DOMContentLoaded', mostrar, {once:true});
+        }
+        return {
+            getItem(key) {
+                if (temporal.has(key)) return temporal.get(key);
+                try { return window.localStorage.getItem(key); }
+                catch { avisar(); return null; }
+            },
+            setItem(key, value) {
+                try { window.localStorage.setItem(key, value); temporal.delete(key); }
+                catch { temporal.set(key, String(value)); avisar(); }
+            },
+            removeItem(key) {
+                try { window.localStorage.removeItem(key); temporal.delete(key); }
+                catch { temporal.set(key, null); avisar(); }
+            }
+        };
+    })();
+    </script>
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Descensus ad Inferos - Escape Room Premium</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700;900&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Playfair+Display:ital,wght@0,700;1,900&display=swap" rel="stylesheet">
     <style>
         body {
@@ -118,6 +155,21 @@
         .map-location { cursor: pointer; transition: all 0.3s; }
         .map-location:hover { filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.8)); transform: scale(1.1); }
         .glow-text { text-shadow: 0 0 10px rgba(239, 68, 68, 0.8); }
+    </style>
+    <style>
+        :is(a[href],button,input,textarea,select,summary,[tabindex],[role="button"]):focus-visible {
+            outline: 3px solid #0e7490 !important;
+            outline-offset: 3px;
+            box-shadow: 0 0 0 3px #fff !important;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: .01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .01ms !important;
+                scroll-behavior: auto !important;
+            }
+        }
     </style>
 </head>
 <body class="flex flex-col items-center p-4 md:p-8 relative">
@@ -523,11 +575,24 @@
     <script>
         let currentStage = 1;
         let timerInterval;
+        let gameDeadline = 0;
+        function remainingSeconds() {
+            return Math.max(0, Math.ceil((gameDeadline - Date.now()) / 1000));
+        }
+
+        function hasTime() {
+            if (!gameDeadline) return false;
+            if (remainingSeconds() > 0) return true;
+            clearInterval(timerInterval);
+            gameOver();
+            return false;
+        }
+
         let timeRemaining = 45 * 60; // El cronómetro siempre empieza a 45 mins al iniciar el juego.
 
         window.onload = function() {
-            lucide.createIcons();
-            const savedNotes = localStorage.getItem('orpheus_notes');
+            window.lucide?.createIcons();
+            const savedNotes = datosLocales.getItem('orpheus_notes');
             if (savedNotes) document.getElementById('notepad-text').value = savedNotes;
             
             // Inyectar el texto en latín para que sea clickeable
@@ -580,8 +645,10 @@
             
             if(timerInterval) clearInterval(timerInterval);
             
+            gameDeadline = Date.now() + timeRemaining * 1000;
+            clearInterval(timerInterval);
             timerInterval = setInterval(() => {
-                timeRemaining--;
+                timeRemaining = remainingSeconds();
                 document.getElementById('timerDisplay').innerText = formatTime(timeRemaining);
                 
                 if (timeRemaining <= 300) { // Últimos 5 minutos en rojo parpadeante
@@ -596,6 +663,7 @@
         }
 
         function gameOver() {
+            gameDeadline = 0;
             hide('gameStage'); hide('gameHeader'); hide('premium-tools');
             show('defeatStage');
         }
@@ -611,30 +679,33 @@
                     iconEl.setAttribute('data-lucide', 'maximize');
                 }
             }
-            lucide.createIcons();
+            window.lucide?.createIcons();
         }
 
         function toggleNotepad() { document.getElementById('notepad-modal').classList.toggle('hidden-stage'); }
-        document.getElementById('notepad-text').addEventListener('input', function(e) { localStorage.setItem('orpheus_notes', e.target.value); });
+        document.getElementById('notepad-text').addEventListener('input', function(e) { datosLocales.setItem('orpheus_notes', e.target.value); });
 
         function openVideo() {
             const modal = document.getElementById('videoModal');
+            clearTimeout(modal.transitionTimer);
             document.getElementById('history-video').src = "https://www.rtve.es/drmn/embed/video/1590472";
             modal.classList.remove('hidden-stage');
-            setTimeout(() => modal.classList.add('active'), 10);
+            modal.transitionTimer = setTimeout(() => modal.classList.add('active'), 10);
         }
 
         function closeVideo() {
             const modal = document.getElementById('videoModal');
+            clearTimeout(modal.transitionTimer);
             modal.classList.remove('active');
-            setTimeout(() => {
+            modal.transitionTimer = setTimeout(() => {
                 modal.classList.add('hidden-stage');
-                document.getElementById('history-video').src = "";
+                document.getElementById('history-video').removeAttribute('src');
             }, 300);
         }
         
         function openUnderworldMap() {
             const modal = document.getElementById('bigMapModal');
+            clearTimeout(modal.transitionTimer);
             modal.classList.remove('hidden-stage');
             
             // Forzar reflow para reiniciar la animación del SVG
@@ -643,13 +714,14 @@
             void river.offsetWidth; 
             river.classList.add('path-animation');
             
-            setTimeout(() => modal.classList.add('active'), 10);
+            modal.transitionTimer = setTimeout(() => modal.classList.add('active'), 10);
         }
         
         function closeUnderworldMap() {
             const modal = document.getElementById('bigMapModal');
+            clearTimeout(modal.transitionTimer);
             modal.classList.remove('active');
-            setTimeout(() => modal.classList.add('hidden-stage'), 300);
+            modal.transitionTimer = setTimeout(() => modal.classList.add('hidden-stage'), 300);
         }
 
         const hints = {
@@ -666,12 +738,12 @@
             const revelation = `\n\n[👁️ REVELACIÓN DEL ORÁCULO - Fase ${currentStage}]:\n"${currentHint}"\n---`;
             
             notepad.value += revelation;
-            localStorage.setItem('orpheus_notes', notepad.value);
+            datosLocales.setItem('orpheus_notes', notepad.value);
             
             if(document.getElementById('notepad-modal').classList.contains('hidden-stage')){ toggleNotepad(); }
             
             showToast("<i data-lucide='sparkles' class='inline w-4 h-4 mr-2'></i>Una revelación ha sido transcrita en tus apuntes.", "warning");
-            lucide.createIcons();
+            window.lucide?.createIcons();
         }
 
         function formatWord(w) {
@@ -894,7 +966,7 @@
                             La densa bruma del río Estigia<br>oculta el significado de esta palabra.
                         </p>
                     </div>`;
-                lucide.createIcons();
+                window.lucide?.createIcons();
             }
         }
 
@@ -917,6 +989,8 @@
             const currentPrueba = document.getElementById(`prueba${from}`);
             const nextPrueba = document.getElementById(`prueba${to}`);
             
+            if (currentPrueba.inert) return;
+            currentPrueba.inert = true;
             currentPrueba.classList.remove('fade-in');
             currentPrueba.style.opacity = 0;
             
@@ -925,7 +999,7 @@
             setTimeout(() => {
                 currentPrueba.classList.add('hidden-stage');
                 if(nextPrueba) {
-                    nextPrueba.classList.remove('hidden-stage');
+                    nextPrueba.classList.remove('hidden-stage', 'opacity-0');
                     nextPrueba.classList.add('fade-in');
                     setTimeout(() => {
                         nextPrueba.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -935,7 +1009,13 @@
             currentStage = to; 
         }
 
+        function readLockDigit(id) {
+            const value = document.getElementById(id).value;
+            return /^[0-9]$/.test(value) ? Number(value) : NaN;
+        }
+
         function checkPrueba1() {
+            if (!hasTime()) return;
             const q1 = normalizeString(document.getElementById('p1-q1').value);
             const q2 = normalizeString(document.getElementById('p1-q2').value);
             const q3 = normalizeString(document.getElementById('p1-q3').value);
@@ -951,6 +1031,7 @@
         }
 
         function checkPrueba2() {
+            if (!hasTime()) return;
             const q1 = normalizeString(document.getElementById('p2-q1').value);
             const q2 = normalizeString(document.getElementById('p2-q2').value);
             const q3 = normalizeString(document.getElementById('p2-q3').value);
@@ -966,6 +1047,7 @@
         }
 
         function checkPrueba3() {
+            if (!hasTime()) return;
             const q1 = document.querySelector('input[name="t1"]:checked')?.value;
             const q2 = document.querySelector('input[name="t2"]:checked')?.value;
             const translationText = document.getElementById('fullTranslation').value.toLowerCase();
@@ -985,6 +1067,7 @@
         }
 
         function checkPrueba4() {
+            if (!hasTime()) return;
             const q1 = document.getElementById('p4-q1').value;
             const q2 = document.getElementById('p4-q2').value;
             const q3 = document.getElementById('p4-q3').value;
@@ -1000,14 +1083,16 @@
         }
 
         function checkPrueba5() {
-            const l1 = parseInt(document.getElementById('lock1').value, 10);
-            const l2 = parseInt(document.getElementById('lock2').value, 10);
-            const l3 = parseInt(document.getElementById('lock3').value, 10);
-            const l4 = parseInt(document.getElementById('lock4').value, 10);
-            const l5 = parseInt(document.getElementById('lock5').value, 10);
-            const l6 = parseInt(document.getElementById('lock6').value, 10);
+            if (!hasTime()) return;
+            const l1 = readLockDigit('lock1');
+            const l2 = readLockDigit('lock2');
+            const l3 = readLockDigit('lock3');
+            const l4 = readLockDigit('lock4');
+            const l5 = readLockDigit('lock5');
+            const l6 = readLockDigit('lock6');
 
             if (l1 === 1 && l2 === 4 && l3 === 5 && l4 === 6 && l5 === 2 && l6 === 1) {
+                gameDeadline = 0;
                 clearInterval(timerInterval);
                 hide('gameStage'); hide('gameHeader'); hide('premium-tools');
                 show('victoryStage');
